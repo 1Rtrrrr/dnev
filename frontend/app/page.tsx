@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import {
   LineChart, Line, XAxis, YAxis, Tooltip,
   CartesianGrid, ResponsiveContainer, Legend,
+  PieChart, Pie, Cell,
 } from "recharts";
 
 const API = process.env.NEXT_PUBLIC_API_URL;
@@ -31,19 +32,30 @@ export default function Home() {
   const [summaryError, setSummaryError] = useState("");
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
+  const [today, setToday] = useState<Date | null>(null);
+  const [period, setPeriod] = useState<number | null>(30);
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const [calendarMonth, setCalendarMonth] = useState<number>(0);
+  const [calendarYear, setCalendarYear] = useState<number>(2000);
+  const [dark, setDark] = useState(false);
+
   const [form, setForm] = useState({
-    mood: 5,
-    energy: 5,
-    sleep_hours: 7,
-    symptoms: "",
-    pulse: "",
-    pressure: "",
-    temperature: "",
-    meds: "",
-    notes: "",
+    mood: 5, energy: 5, sleep_hours: 7, symptoms: "",
+    pulse: "", pressure: "", temperature: "", meds: "", notes: "",
   });
 
   useEffect(() => {
+    const now = new Date();
+    setToday(now);
+    setCalendarMonth(now.getMonth());
+    setCalendarYear(now.getFullYear());
+
+    const savedTheme = localStorage.getItem("theme");
+    if (savedTheme === "dark") {
+      setDark(true);
+      document.documentElement.classList.add("dark");
+    }
+
     const token = localStorage.getItem("token");
     if (!token) {
       router.push("/login");
@@ -52,6 +64,18 @@ export default function Home() {
       loadEntries();
     }
   }, [router]);
+
+  const toggleTheme = () => {
+    const next = !dark;
+    setDark(next);
+    if (next) {
+      document.documentElement.classList.add("dark");
+      localStorage.setItem("theme", "dark");
+    } else {
+      document.documentElement.classList.remove("dark");
+      localStorage.setItem("theme", "light");
+    }
+  };
 
   const loadEntries = async () => {
     try {
@@ -95,8 +119,7 @@ export default function Home() {
   };
 
   const getSummary = async () => {
-    setSummary("");
-    setSummaryError("");
+    setSummary(""); setSummaryError("");
     try {
       const { data } = await axios.get(`${API}/ai/summary`);
       setSummary(data.summary);
@@ -105,7 +128,7 @@ export default function Home() {
     }
   };
 
-    const downloadPdf = async () => {
+  const downloadPdf = async () => {
     try {
       const token = localStorage.getItem("token");
       const response = await axios.get(`${API}/export/pdf`, {
@@ -125,111 +148,187 @@ export default function Home() {
   };
 
   const chartData = [...entries].reverse().map((e) => ({
-    date: new Date(e.created_at).toLocaleDateString("ru-RU", {
-      day: "2-digit", month: "2-digit",
-    }),
+    date: new Date(e.created_at).toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit" }),
     Настроение: e.mood,
     Энергия: e.energy,
     Сон: e.sleep_hours,
   }));
 
+  const calculateAverages = (days: number | null, now: Date) => {
+    let filtered = entries;
+    if (days !== null) {
+      const cutoff = new Date(now);
+      cutoff.setDate(cutoff.getDate() - days);
+      filtered = entries.filter((e) => new Date(e.created_at) >= cutoff);
+    }
+    if (filtered.length === 0) return null;
+    const avg = (arr: number[]) => arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0;
+    const moods = filtered.map((e) => e.mood);
+    const energies = filtered.map((e) => e.energy);
+    const sleeps = filtered.map((e) => e.sleep_hours);
+    const pulses = filtered.map((e) => e.pulse).filter((v): v is number => v != null);
+    return {
+      count: filtered.length,
+      mood: avg(moods), energy: avg(energies), sleep: avg(sleeps),
+      pulse: pulses.length ? avg(pulses) : null,
+    };
+  };
+
+  const generateCalendar = (year: number, month: number) => {
+    const firstDay = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const startOffset = firstDay === 0 ? 6 : firstDay - 1;
+    const days: { date: string; mood: number | null; day: number }[] = [];
+    for (let i = 0; i < startOffset; i++) days.push({ date: "", mood: null, day: 0 });
+    for (let d = 1; d <= daysInMonth; d++) {
+      const dateStr = `${year}-${String(month + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+      const entry = entries.find((e) => new Date(e.created_at).toISOString().slice(0, 10) === dateStr);
+      days.push({ date: dateStr, mood: entry ? entry.mood : null, day: d });
+    }
+    return days;
+  };
+
+  const entriesForDay = (dateStr: string) =>
+    entries.filter((e) => new Date(e.created_at).toISOString().slice(0, 10) === dateStr);
+
+  const monthNames = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
+    "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
+
+  const calendarDays = today ? generateCalendar(calendarYear, calendarMonth) : [];
+  const currentMonth = today ? `${monthNames[calendarMonth]} ${calendarYear}` : "";
+  const averages = today ? calculateAverages(period, today) : null;
+
+  const goPrevMonth = () => {
+    setSelectedDay(null);
+    if (calendarMonth === 0) { setCalendarMonth(11); setCalendarYear(calendarYear - 1); }
+    else setCalendarMonth(calendarMonth - 1);
+  };
+  const goNextMonth = () => {
+    setSelectedDay(null);
+    if (calendarMonth === 11) { setCalendarMonth(0); setCalendarYear(calendarYear + 1); }
+    else setCalendarMonth(calendarMonth + 1);
+  };
+  const goToday = () => {
+    if (!today) return;
+    setCalendarMonth(today.getMonth());
+    setCalendarYear(today.getFullYear());
+    setSelectedDay(null);
+  };
+
+  const symptomStats = (() => {
+    let filtered = entries;
+    if (period !== null && today) {
+      const cutoff = new Date(today);
+      cutoff.setDate(cutoff.getDate() - period);
+      filtered = entries.filter((e) => new Date(e.created_at) >= cutoff);
+    }
+    const counts: Record<string, number> = {};
+    filtered.forEach((e) => {
+      if (!e.symptoms) return;
+      e.symptoms.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean).forEach((s) => {
+        counts[s] = (counts[s] || 0) + 1;
+      });
+    });
+    return Object.entries(counts)
+      .map(([name, value]) => ({ name, value }))
+      .sort((a, b) => b.value - a.value)
+      .slice(0, 5);
+  })();
+
+  const PIE_COLORS = ["#3b82f6", "#22c55e", "#f59e0b", "#ef4444", "#a855f7"];
+
   return (
-    <main className="max-w-3xl mx-auto p-6 space-y-6">
+    <main className="max-w-3xl mx-auto p-6 space-y-6 dark:text-gray-100">
       <header className="flex justify-between items-center">
         <div>
           <h1 className="text-3xl font-bold">Дневник самочувствия</h1>
-          <p className="text-gray-600 mt-1">Отмечайте состояние — и следите за динамикой.</p>
+          <p className="text-gray-600 dark:text-gray-400 mt-1">Отмечайте состояние — и следите за динамикой.</p>
         </div>
         <div className="flex gap-2">
-          <button
-            onClick={downloadPdf}
-            className="text-sm bg-green-600 hover:bg-green-700 text-white px-3 py-1 rounded"
-          >
+          <button onClick={toggleTheme}
+            className="text-sm border border-gray-300 dark:border-gray-600 px-3 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700">
+            {dark ? "☀️" : "🌙"}
+          </button>
+          <button onClick={downloadPdf}
+            className="text-sm bg-green-600 hover:bg-green-700 text-white px-3 py-1 rounded">
             📄 Скачать отчёт
           </button>
-          <button
-            onClick={() => { localStorage.removeItem("token"); router.push("/login"); }}
-            className="text-sm text-red-500 hover:underline border border-red-500 px-3 py-1 rounded"
-          >
+          <button onClick={() => { localStorage.removeItem("token"); router.push("/login"); }}
+            className="text-sm text-red-500 hover:underline border border-red-500 px-3 py-1 rounded">
             Выйти
           </button>
         </div>
       </header>
 
-      <form onSubmit={submit} className="bg-white border rounded-lg p-5 space-y-4 shadow-sm">
+      <form onSubmit={submit} className="bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-lg p-5 space-y-4 shadow-sm">
         <h2 className="text-xl font-semibold">Новая запись</h2>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <label className="block">
-            <span className="text-sm text-gray-700">Настроение (1–10)</span>
+            <span className="text-sm text-gray-700 dark:text-gray-300">Настроение (1–10)</span>
             <input type="range" min={1} max={10} value={form.mood}
               onChange={(e) => setForm({ ...form, mood: +e.target.value })}
               className="w-full" />
             <span className="font-bold">{form.mood}</span>
           </label>
           <label className="block">
-            <span className="text-sm text-gray-700">Энергия (1–10)</span>
+            <span className="text-sm text-gray-700 dark:text-gray-300">Энергия (1–10)</span>
             <input type="range" min={1} max={10} value={form.energy}
               onChange={(e) => setForm({ ...form, energy: +e.target.value })}
               className="w-full" />
             <span className="font-bold">{form.energy}</span>
           </label>
           <label className="block">
-            <span className="text-sm text-gray-700">Сон, часов</span>
+            <span className="text-sm text-gray-700 dark:text-gray-300">Сон, часов</span>
             <input type="number" step={0.5} min={0} max={24} value={form.sleep_hours}
               onChange={(e) => setForm({ ...form, sleep_hours: +e.target.value })}
-              className="w-full border rounded p-2" />
+              className="w-full border dark:border-gray-600 rounded p-2 bg-white dark:bg-gray-700" />
           </label>
         </div>
-
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <label className="block">
-            <span className="text-sm text-gray-700">Пульс (уд/мин)</span>
+            <span className="text-sm text-gray-700 dark:text-gray-300">Пульс (уд/мин)</span>
             <input type="number" value={form.pulse}
               onChange={(e) => setForm({ ...form, pulse: e.target.value })}
               placeholder="72"
-              className="w-full border rounded p-2" />
+              className="w-full border dark:border-gray-600 rounded p-2 bg-white dark:bg-gray-700" />
           </label>
           <label className="block">
-            <span className="text-sm text-gray-700">Давление</span>
+            <span className="text-sm text-gray-700 dark:text-gray-300">Давление</span>
             <input type="text" value={form.pressure}
               onChange={(e) => setForm({ ...form, pressure: e.target.value })}
               placeholder="120/80"
-              className="w-full border rounded p-2" />
+              className="w-full border dark:border-gray-600 rounded p-2 bg-white dark:bg-gray-700" />
           </label>
           <label className="block">
-            <span className="text-sm text-gray-700">Температура (°C)</span>
+            <span className="text-sm text-gray-700 dark:text-gray-300">Температура (°C)</span>
             <input type="number" step={0.1} value={form.temperature}
               onChange={(e) => setForm({ ...form, temperature: e.target.value })}
               placeholder="36.6"
-              className="w-full border rounded p-2" />
+              className="w-full border dark:border-gray-600 rounded p-2 bg-white dark:bg-gray-700" />
           </label>
         </div>
-
         <label className="block">
-          <span className="text-sm text-gray-700">Симптомы</span>
+          <span className="text-sm text-gray-700 dark:text-gray-300">Симптомы</span>
           <input value={form.symptoms}
             onChange={(e) => setForm({ ...form, symptoms: e.target.value })}
             placeholder="например: головная боль, усталость"
-            className="w-full border rounded p-2" />
+            className="w-full border dark:border-gray-600 rounded p-2 bg-white dark:bg-gray-700" />
         </label>
-
         <label className="block">
-          <span className="text-sm text-gray-700">Лекарства</span>
+          <span className="text-sm text-gray-700 dark:text-gray-300">Лекарства</span>
           <input type="text" value={form.meds}
             onChange={(e) => setForm({ ...form, meds: e.target.value })}
             placeholder="например: витамин D, магний"
-            className="w-full border rounded p-2" />
+            className="w-full border dark:border-gray-600 rounded p-2 bg-white dark:bg-gray-700" />
         </label>
-
         <label className="block">
-          <span className="text-sm text-gray-700">Заметки</span>
+          <span className="text-sm text-gray-700 dark:text-gray-300">Заметки</span>
           <textarea value={form.notes}
             onChange={(e) => setForm({ ...form, notes: e.target.value })}
             placeholder="как прошёл день, что принимали"
             rows={2}
-            className="w-full border rounded p-2" />
+            className="w-full border dark:border-gray-600 rounded p-2 bg-white dark:bg-gray-700" />
         </label>
-
         <button disabled={loading}
           className="bg-blue-600 hover:bg-blue-700 disabled:bg-gray-400 text-white px-6 py-2 rounded">
           {loading ? "Сохранение…" : "Сохранить запись"}
@@ -237,17 +336,96 @@ export default function Home() {
         {message && <p className="text-sm">{message}</p>}
       </form>
 
-      <section className="bg-white border rounded-lg p-5 shadow-sm">
+      <section className="bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-lg p-5 shadow-sm">
+        <div className="flex justify-between items-center mb-3">
+          <h2 className="text-xl font-semibold">Средние показатели</h2>
+          <div className="flex gap-1 text-sm">
+            {[{ label: "7 дней", val: 7 }, { label: "30 дней", val: 30 }, { label: "Всё время", val: null }].map((p) => (
+              <button key={p.label} onClick={() => setPeriod(p.val)}
+                className={`px-3 py-1 rounded border ${
+                  period === p.val
+                    ? "bg-blue-600 text-white border-blue-600"
+                    : "bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200 border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600"
+                }`}>
+                {p.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        {!averages ? (
+          <p className="text-gray-500 dark:text-gray-400">За этот период записей нет.</p>
+        ) : (
+          <>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+              <div className="bg-blue-50 dark:bg-blue-900/30 rounded p-3">
+                <div className="text-xs text-gray-600 dark:text-gray-300">Настроение</div>
+                <div className="text-2xl font-bold text-blue-700 dark:text-blue-300">{averages.mood.toFixed(1)}</div>
+                <div className="text-xs text-gray-500 dark:text-gray-400">из 10</div>
+              </div>
+              <div className="bg-green-50 dark:bg-green-900/30 rounded p-3">
+                <div className="text-xs text-gray-600 dark:text-gray-300">Энергия</div>
+                <div className="text-2xl font-bold text-green-700 dark:text-green-300">{averages.energy.toFixed(1)}</div>
+                <div className="text-xs text-gray-500 dark:text-gray-400">из 10</div>
+              </div>
+              <div className="bg-purple-50 dark:bg-purple-900/30 rounded p-3">
+                <div className="text-xs text-gray-600 dark:text-gray-300">Сон</div>
+                <div className="text-2xl font-bold text-purple-700 dark:text-purple-300">{averages.sleep.toFixed(1)}</div>
+                <div className="text-xs text-gray-500 dark:text-gray-400">часов</div>
+              </div>
+              <div className="bg-red-50 dark:bg-red-900/30 rounded p-3">
+                <div className="text-xs text-gray-600 dark:text-gray-300">Пульс</div>
+                <div className="text-2xl font-bold text-red-700 dark:text-red-300">
+                  {averages.pulse !== null ? averages.pulse.toFixed(0) : "—"}
+                </div>
+                <div className="text-xs text-gray-500 dark:text-gray-400">уд/мин</div>
+              </div>
+            </div>
+            <p className="text-xs text-gray-500 dark:text-gray-400 mt-3">Учтено записей: {averages.count}</p>
+          </>
+        )}
+      </section>
+
+      {symptomStats.length > 0 && (
+        <section className="bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-lg p-5 shadow-sm">
+          <h2 className="text-xl font-semibold mb-3">Частые симптомы</h2>
+          <div className="flex flex-col md:flex-row items-center gap-4">
+            <ResponsiveContainer width="100%" height={220}>
+              <PieChart>
+                <Pie data={symptomStats} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={80} label>
+                  {symptomStats.map((_, i) => (
+                    <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />
+                  ))}
+                </Pie>
+                <Tooltip />
+              </PieChart>
+            </ResponsiveContainer>
+            <ul className="text-sm space-y-1 min-w-[160px]">
+              {symptomStats.map((s, i) => (
+                <li key={s.name} className="flex items-center gap-2">
+                  <span className="w-3 h-3 rounded" style={{ background: PIE_COLORS[i % PIE_COLORS.length] }}></span>
+                  <span className="dark:text-gray-200">{s.name}</span>
+                  <span className="text-gray-500 dark:text-gray-400">({s.value})</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+          <p className="text-xs text-gray-500 dark:text-gray-400 mt-2">
+            Учитываются записи за выбранный период (в блоке «Средние показатели»).
+          </p>
+        </section>
+      )}
+
+      <section className="bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-lg p-5 shadow-sm">
         <h2 className="text-xl font-semibold mb-3">Динамика</h2>
         {chartData.length === 0 ? (
-          <p className="text-gray-500">Пока нет записей — добавьте первую выше.</p>
+          <p className="text-gray-500 dark:text-gray-400">Пока нет записей — добавьте первую выше.</p>
         ) : (
           <ResponsiveContainer width="100%" height={280}>
             <LineChart data={chartData}>
-              <CartesianGrid strokeDasharray="3 3" />
-              <XAxis dataKey="date" />
-              <YAxis domain={[0, 10]} />
-              <Tooltip />
+              <CartesianGrid strokeDasharray="3 3" stroke={dark ? "#374151" : "#e5e7eb"} />
+              <XAxis dataKey="date" stroke={dark ? "#9ca3af" : "#6b7280"} />
+              <YAxis domain={[0, 10]} stroke={dark ? "#9ca3af" : "#6b7280"} />
+              <Tooltip contentStyle={{ background: dark ? "#1f2937" : "#fff", border: "1px solid #4b5563" }} />
               <Legend />
               <Line type="monotone" dataKey="Настроение" stroke="#3b82f6" strokeWidth={2} />
               <Line type="monotone" dataKey="Энергия" stroke="#22c55e" strokeWidth={2} />
@@ -257,9 +435,97 @@ export default function Home() {
         )}
       </section>
 
-      <section className="bg-white border rounded-lg p-5 shadow-sm space-y-3">
+      {today && (
+        <section className="bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-lg p-5 shadow-sm">
+          <div className="flex justify-between items-center mb-3">
+            <button onClick={goPrevMonth}
+              className="px-2 py-1 rounded border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700 text-lg leading-none">
+              ‹
+            </button>
+            <div className="flex items-center gap-2">
+              <h2 className="text-xl font-semibold">Календарь: {currentMonth}</h2>
+              <button onClick={goToday}
+                className="text-xs px-2 py-1 rounded border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700">
+                Сегодня
+              </button>
+            </div>
+            <button onClick={goNextMonth}
+              className="px-2 py-1 rounded border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700 text-lg leading-none">
+              ›
+            </button>
+          </div>
+          <div className="grid grid-cols-7 gap-1 text-center text-xs text-gray-500 dark:text-gray-400 mb-1">
+            <div>Пн</div><div>Вт</div><div>Ср</div><div>Чт</div><div>Пт</div><div>Сб</div><div>Вс</div>
+          </div>
+          <div className="grid grid-cols-7 gap-1">
+            {calendarDays.map((d, i) => {
+              let bg = "bg-gray-100 dark:bg-gray-700";
+              let text = "text-gray-400 dark:text-gray-500";
+              if (d.day !== 0) {
+                text = "text-gray-800 dark:text-gray-200";
+                if (d.mood !== null) {
+                  if (d.mood >= 7) bg = "bg-green-400";
+                  else if (d.mood >= 4) bg = "bg-yellow-300";
+                  else bg = "bg-red-400";
+                }
+              }
+              const isSelected = d.day !== 0 && selectedDay === d.date;
+              return (
+                <div key={i} onClick={() => d.day !== 0 && setSelectedDay(d.date)}
+                  className={`aspect-square flex items-center justify-center rounded text-sm font-medium ${bg} ${text} ${
+                    d.day !== 0 ? "cursor-pointer hover:opacity-80" : ""
+                  } ${isSelected ? "ring-2 ring-blue-600" : ""}`}
+                  title={d.mood !== null ? `Настроение: ${d.mood}/10` : ""}>
+                  {d.day !== 0 ? d.day : ""}
+                </div>
+              );
+            })}
+          </div>
+          <div className="flex gap-3 text-xs mt-3 text-gray-600 dark:text-gray-300">
+            <span className="flex items-center gap-1"><span className="w-3 h-3 bg-green-400 rounded"></span> хорошо (7–10)</span>
+            <span className="flex items-center gap-1"><span className="w-3 h-3 bg-yellow-300 rounded"></span> средне (4–6)</span>
+            <span className="flex items-center gap-1"><span className="w-3 h-3 bg-red-400 rounded"></span> плохо (1–3)</span>
+          </div>
+
+          {selectedDay && (
+            <div className="mt-4 border-t dark:border-gray-700 pt-3">
+              <h3 className="font-semibold text-sm mb-2">
+                Записи за {selectedDay.split("-").reverse().join(".")}
+              </h3>
+              {entriesForDay(selectedDay).length === 0 ? (
+                <p className="text-gray-500 dark:text-gray-400 text-sm">Записей в этот день нет.</p>
+              ) : (
+                <ul className="space-y-2">
+                  {entriesForDay(selectedDay).map((e) => (
+                    <li key={e.id} className="bg-gray-50 dark:bg-gray-700 rounded p-3 text-sm">
+                      <div className="flex justify-between">
+                        <span className="font-medium">
+                          {new Date(e.created_at).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}
+                        </span>
+                        <span className="text-gray-500 dark:text-gray-400">
+                          настроение {e.mood}/10 · энергия {e.energy}/10 · сон {e.sleep_hours}ч
+                        </span>
+                      </div>
+                      {e.symptoms && <div className="text-gray-700 dark:text-gray-300 mt-1">Симптомы: {e.symptoms}</div>}
+                      <div className="text-gray-600 dark:text-gray-400 text-xs mt-1">
+                        {e.pulse && <span className="mr-2">Пульс: {e.pulse}</span>}
+                        {e.pressure && <span className="mr-2">Давление: {e.pressure}</span>}
+                        {e.temperature && <span className="mr-2">Темп.: {e.temperature}°C</span>}
+                        {e.meds && <span className="mr-2">Лекарства: {e.meds}</span>}
+                      </div>
+                      {e.notes && <div className="text-gray-500 dark:text-gray-400 italic mt-1">{e.notes}</div>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
+      <section className="bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-lg p-5 shadow-sm space-y-3">
         <h2 className="text-xl font-semibold">ИИ-анализ</h2>
-        <p className="text-gray-600 text-sm">
+        <p className="text-gray-600 dark:text-gray-400 text-sm">
           Нажмите — ИИ посмотрит последние записи и найдёт паттерны. Это не медицинская рекомендация.
         </p>
         <button onClick={getSummary}
@@ -267,33 +533,31 @@ export default function Home() {
           🤖 Получить анализ
         </button>
         {summaryError && <p className="text-red-600 text-sm">{summaryError}</p>}
-        {summary && (
-          <div className="whitespace-pre-wrap bg-purple-50 p-4 rounded text-sm">{summary}</div>
-        )}
+        {summary && <div className="whitespace-pre-wrap bg-purple-50 dark:bg-purple-900/30 p-4 rounded text-sm">{summary}</div>}
       </section>
 
-      <section className="bg-white border rounded-lg p-5 shadow-sm">
+      <section className="bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-lg p-5 shadow-sm">
         <h2 className="text-xl font-semibold mb-3">Последние записи</h2>
         {entries.length === 0 ? (
-          <p className="text-gray-500">Записей пока нет.</p>
+          <p className="text-gray-500 dark:text-gray-400">Записей пока нет.</p>
         ) : (
           <ul className="space-y-2">
             {entries.map((e) => (
-              <li key={e.id} className="border-b pb-2 text-sm">
+              <li key={e.id} className="border-b dark:border-gray-700 pb-2 text-sm">
                 <div className="flex justify-between">
                   <span className="font-medium">{new Date(e.created_at).toLocaleString("ru-RU")}</span>
-                  <span className="text-gray-500">
+                  <span className="text-gray-500 dark:text-gray-400">
                     настроение {e.mood}/10 · энергия {e.energy}/10 · сон {e.sleep_hours}ч
                   </span>
                 </div>
-                {e.symptoms && <div className="text-gray-700">Симптомы: {e.symptoms}</div>}
-                <div className="text-gray-600 text-xs mt-1">
+                {e.symptoms && <div className="text-gray-700 dark:text-gray-300">Симптомы: {e.symptoms}</div>}
+                <div className="text-gray-600 dark:text-gray-400 text-xs mt-1">
                   {e.pulse && <span className="mr-2">Пульс: {e.pulse}</span>}
                   {e.pressure && <span className="mr-2">Давление: {e.pressure}</span>}
                   {e.temperature && <span className="mr-2">Темп.: {e.temperature}°C</span>}
                   {e.meds && <span className="mr-2">Лекарства: {e.meds}</span>}
                 </div>
-                {e.notes && <div className="text-gray-500 italic">{e.notes}</div>}
+                {e.notes && <div className="text-gray-500 dark:text-gray-400 italic">{e.notes}</div>}
               </li>
             ))}
           </ul>
