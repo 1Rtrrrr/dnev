@@ -17,6 +17,10 @@ type Entry = {
   energy: number;
   sleep_hours: number;
   symptoms: string;
+  pulse?: number | null;
+  pressure?: string | null;
+  temperature?: number | null;
+  meds?: string | null;
   notes?: string;
 };
 
@@ -28,7 +32,15 @@ export default function Home() {
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
   const [form, setForm] = useState({
-    mood: 5, energy: 5, sleep_hours: 7, symptoms: "", notes: "",
+    mood: 5,
+    energy: 5,
+    sleep_hours: 7,
+    symptoms: "",
+    pulse: "",
+    pressure: "",
+    temperature: "",
+    meds: "",
+    notes: "",
   });
 
   useEffect(() => {
@@ -60,8 +72,19 @@ export default function Home() {
     setLoading(true);
     setMessage("");
     try {
-      await axios.post(`${API}/entries`, form);
-      setForm({ mood: 5, energy: 5, sleep_hours: 7, symptoms: "", notes: "" });
+      const payload = {
+        ...form,
+        pulse: form.pulse ? Number(form.pulse) : null,
+        temperature: form.temperature ? Number(form.temperature) : null,
+        pressure: form.pressure || null,
+        meds: form.meds || null,
+        notes: form.notes || null,
+      };
+      await axios.post(`${API}/entries`, payload);
+      setForm({
+        mood: 5, energy: 5, sleep_hours: 7, symptoms: "",
+        pulse: "", pressure: "", temperature: "", meds: "", notes: "",
+      });
       setMessage("✅ Запись сохранена");
       await loadEntries();
     } catch {
@@ -82,6 +105,25 @@ export default function Home() {
     }
   };
 
+    const downloadPdf = async () => {
+    try {
+      const token = localStorage.getItem("token");
+      const response = await axios.get(`${API}/export/pdf`, {
+        headers: { Authorization: `Bearer ${token}` },
+        responseType: "blob",
+      });
+      const url = window.URL.createObjectURL(new Blob([response.data]));
+      const link = document.createElement("a");
+      link.href = url;
+      link.setAttribute("download", "health_report.pdf");
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } catch {
+      setMessage("❌ Не удалось скачать отчёт");
+    }
+  };
+
   const chartData = [...entries].reverse().map((e) => ({
     date: new Date(e.created_at).toLocaleDateString("ru-RU", {
       day: "2-digit", month: "2-digit",
@@ -98,12 +140,20 @@ export default function Home() {
           <h1 className="text-3xl font-bold">Дневник самочувствия</h1>
           <p className="text-gray-600 mt-1">Отмечайте состояние — и следите за динамикой.</p>
         </div>
-        <button 
-          onClick={() => { localStorage.removeItem("token"); router.push("/login"); }}
-          className="text-sm text-red-500 hover:underline border border-red-500 px-3 py-1 rounded"
-        >
-          Выйти
-        </button>
+        <div className="flex gap-2">
+          <button
+            onClick={downloadPdf}
+            className="text-sm bg-green-600 hover:bg-green-700 text-white px-3 py-1 rounded"
+          >
+            📄 Скачать отчёт
+          </button>
+          <button
+            onClick={() => { localStorage.removeItem("token"); router.push("/login"); }}
+            className="text-sm text-red-500 hover:underline border border-red-500 px-3 py-1 rounded"
+          >
+            Выйти
+          </button>
+        </div>
       </header>
 
       <form onSubmit={submit} className="bg-white border rounded-lg p-5 space-y-4 shadow-sm">
@@ -111,28 +161,77 @@ export default function Home() {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <label className="block">
             <span className="text-sm text-gray-700">Настроение (1–10)</span>
-            <input type="range" min={1} max={10} value={form.mood} onChange={(e) => setForm({ ...form, mood: +e.target.value })} className="w-full" />
+            <input type="range" min={1} max={10} value={form.mood}
+              onChange={(e) => setForm({ ...form, mood: +e.target.value })}
+              className="w-full" />
             <span className="font-bold">{form.mood}</span>
           </label>
           <label className="block">
             <span className="text-sm text-gray-700">Энергия (1–10)</span>
-            <input type="range" min={1} max={10} value={form.energy} onChange={(e) => setForm({ ...form, energy: +e.target.value })} className="w-full" />
+            <input type="range" min={1} max={10} value={form.energy}
+              onChange={(e) => setForm({ ...form, energy: +e.target.value })}
+              className="w-full" />
             <span className="font-bold">{form.energy}</span>
           </label>
           <label className="block">
             <span className="text-sm text-gray-700">Сон, часов</span>
-            <input type="number" step={0.5} min={0} max={24} value={form.sleep_hours} onChange={(e) => setForm({ ...form, sleep_hours: +e.target.value })} className="w-full border rounded p-2" />
+            <input type="number" step={0.5} min={0} max={24} value={form.sleep_hours}
+              onChange={(e) => setForm({ ...form, sleep_hours: +e.target.value })}
+              className="w-full border rounded p-2" />
           </label>
         </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <label className="block">
+            <span className="text-sm text-gray-700">Пульс (уд/мин)</span>
+            <input type="number" value={form.pulse}
+              onChange={(e) => setForm({ ...form, pulse: e.target.value })}
+              placeholder="72"
+              className="w-full border rounded p-2" />
+          </label>
+          <label className="block">
+            <span className="text-sm text-gray-700">Давление</span>
+            <input type="text" value={form.pressure}
+              onChange={(e) => setForm({ ...form, pressure: e.target.value })}
+              placeholder="120/80"
+              className="w-full border rounded p-2" />
+          </label>
+          <label className="block">
+            <span className="text-sm text-gray-700">Температура (°C)</span>
+            <input type="number" step={0.1} value={form.temperature}
+              onChange={(e) => setForm({ ...form, temperature: e.target.value })}
+              placeholder="36.6"
+              className="w-full border rounded p-2" />
+          </label>
+        </div>
+
         <label className="block">
           <span className="text-sm text-gray-700">Симптомы</span>
-          <input value={form.symptoms} onChange={(e) => setForm({ ...form, symptoms: e.target.value })} placeholder="например: головная боль, усталость" className="w-full border rounded p-2" />
+          <input value={form.symptoms}
+            onChange={(e) => setForm({ ...form, symptoms: e.target.value })}
+            placeholder="например: головная боль, усталость"
+            className="w-full border rounded p-2" />
         </label>
+
+        <label className="block">
+          <span className="text-sm text-gray-700">Лекарства</span>
+          <input type="text" value={form.meds}
+            onChange={(e) => setForm({ ...form, meds: e.target.value })}
+            placeholder="например: витамин D, магний"
+            className="w-full border rounded p-2" />
+        </label>
+
         <label className="block">
           <span className="text-sm text-gray-700">Заметки</span>
-          <textarea value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="как прошёл день, что принимали" rows={2} className="w-full border rounded p-2" />
+          <textarea value={form.notes}
+            onChange={(e) => setForm({ ...form, notes: e.target.value })}
+            placeholder="как прошёл день, что принимали"
+            rows={2}
+            className="w-full border rounded p-2" />
         </label>
-        <button disabled={loading} className="bg-blue-600 hover:bg-blue-700 disabled:bg-gray-400 text-white px-6 py-2 rounded">
+
+        <button disabled={loading}
+          className="bg-blue-600 hover:bg-blue-700 disabled:bg-gray-400 text-white px-6 py-2 rounded">
           {loading ? "Сохранение…" : "Сохранить запись"}
         </button>
         {message && <p className="text-sm">{message}</p>}
@@ -163,7 +262,8 @@ export default function Home() {
         <p className="text-gray-600 text-sm">
           Нажмите — ИИ посмотрит последние записи и найдёт паттерны. Это не медицинская рекомендация.
         </p>
-        <button onClick={getSummary} className="bg-purple-600 hover:bg-purple-700 text-white px-6 py-2 rounded">
+        <button onClick={getSummary}
+          className="bg-purple-600 hover:bg-purple-700 text-white px-6 py-2 rounded">
           🤖 Получить анализ
         </button>
         {summaryError && <p className="text-red-600 text-sm">{summaryError}</p>}
@@ -182,9 +282,17 @@ export default function Home() {
               <li key={e.id} className="border-b pb-2 text-sm">
                 <div className="flex justify-between">
                   <span className="font-medium">{new Date(e.created_at).toLocaleString("ru-RU")}</span>
-                  <span className="text-gray-500">настроение {e.mood}/10 · энергия {e.energy}/10 · сон {e.sleep_hours}ч</span>
+                  <span className="text-gray-500">
+                    настроение {e.mood}/10 · энергия {e.energy}/10 · сон {e.sleep_hours}ч
+                  </span>
                 </div>
                 {e.symptoms && <div className="text-gray-700">Симптомы: {e.symptoms}</div>}
+                <div className="text-gray-600 text-xs mt-1">
+                  {e.pulse && <span className="mr-2">Пульс: {e.pulse}</span>}
+                  {e.pressure && <span className="mr-2">Давление: {e.pressure}</span>}
+                  {e.temperature && <span className="mr-2">Темп.: {e.temperature}°C</span>}
+                  {e.meds && <span className="mr-2">Лекарства: {e.meds}</span>}
+                </div>
                 {e.notes && <div className="text-gray-500 italic">{e.notes}</div>}
               </li>
             ))}

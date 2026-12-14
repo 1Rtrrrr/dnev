@@ -6,6 +6,16 @@ from jose import JWTError, jwt
 from sqlalchemy.orm import Session
 from database import Base, engine, get_db
 import models, schemas, auth
+from fastapi.responses import StreamingResponse
+from reportlab.lib.pagesizes import A4
+from reportlab.pdfgen import canvas
+from reportlab.lib.units import cm
+from io import BytesIO
+from datetime import datetime
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+
+pdfmetrics.registerFont(TTFont('DejaVu', '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'))
 
 Base.metadata.create_all(bind=engine)
 
@@ -98,3 +108,57 @@ def ai_summary(db: Session = Depends(get_db)):
         temperature=0.3,
     )
     return {"summary": resp.choices[0].message.content}
+
+@app.get("/export/pdf")
+def export_pdf(db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    entries = db.query(models.Entry).filter(models.Entry.user_id == current_user.id).order_by(models.Entry.created_at.desc()).limit(30).all()
+
+    buffer = BytesIO()
+    p = canvas.Canvas(buffer, pagesize=A4)
+    width, height = A4
+
+    p.setFont("DejaVu", 16)
+    p.drawString(2*cm, height - 2*cm, "Отчёт о самочувствии")
+    p.setFont("DejaVu", 10)
+    p.drawString(2*cm, height - 2.5*cm, f"Пользователь: {current_user.email}")
+    p.drawString(2*cm, height - 3*cm, f"Дата отчёта: {datetime.now().strftime('%d.%m.%Y')}")
+
+    y = height - 4*cm
+    p.setFont("DejaVu", 12)
+    p.drawString(2*cm, y, "Последние записи:")
+    y -= 0.7*cm
+
+    p.setFont("DejaVu", 9)
+    for e in entries:
+        if y < 2*cm:
+            p.showPage()
+            y = height - 2*cm
+            p.setFont("DejaVu", 9)
+
+        date_str = e.created_at.strftime("%d.%m.%Y %H:%M")
+        line = f"{date_str} | Настроение: {e.mood}/10 | Энергия: {e.energy}/10 | Сон: {e.sleep_hours}ч"
+        p.drawString(2*cm, y, line)
+        y -= 0.5*cm
+
+        extra = []
+        if e.pulse: extra.append(f"Пульс: {e.pulse}")
+        if e.pressure: extra.append(f"Давление: {e.pressure}")
+        if e.temperature: extra.append(f"Темп.: {e.temperature}°C")
+        if e.meds: extra.append(f"Лекарства: {e.meds}")
+        if extra:
+            p.drawString(2.5*cm, y, " | ".join(extra))
+            y -= 0.5*cm
+
+        if e.symptoms:
+            p.drawString(2.5*cm, y, f"Симптомы: {e.symptoms}")
+            y -= 0.5*cm
+        if e.notes:
+            p.drawString(2.5*cm, y, f"Заметки: {e.notes[:80]}")
+            y -= 0.5*cm
+
+        y -= 0.3*cm
+
+    p.showPage()
+    p.save()
+    buffer.seek(0)
+    return StreamingResponse(buffer, media_type="application/pdf", headers={"Content-Disposition": "attachment; filename=health_report.pdf"})
