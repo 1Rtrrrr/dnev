@@ -1,0 +1,5 @@
+
+# Secrets & DB
+.env
+backend/.env
+backend/diary.db
