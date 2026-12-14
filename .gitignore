@@ -3,3 +3,4 @@
 .env
 backend/.env
 backend/diary.db
+backend/venv/
