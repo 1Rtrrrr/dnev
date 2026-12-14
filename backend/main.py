@@ -31,7 +31,6 @@ security = HTTPBearer()
 def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security), db: Session = Depends(get_db)):
     token = credentials.credentials
     try:
-        # Расшифровываем токен
         payload = jwt.decode(token, auth.SECRET_KEY, algorithms=[auth.ALGORITHM])
         user_id_str = payload.get("sub")
         if user_id_str is None:
@@ -39,8 +38,7 @@ def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(securit
         user_id = int(user_id_str)
     except (JWTError, ValueError):
         raise HTTPException(status_code=401, detail="Неверный или истёкший токен")
-    
-    # Ищем пользователя в базе
+
     user = db.query(models.User).filter(models.User.id == user_id).first()
     if user is None:
         raise HTTPException(status_code=401, detail="Пользователь не найден")
@@ -51,10 +49,7 @@ def get_openai_client():
     if not key:
         raise HTTPException(503, "OPENROUTER_API_KEY не настроен")
     from openai import OpenAI
-    return OpenAI(
-        api_key=key,
-        base_url="https://openrouter.ai/api/v1"
-    )
+    return OpenAI(api_key=key, base_url="https://openrouter.ai/api/v1")
 
 @app.get("/")
 def root():
@@ -77,7 +72,6 @@ def login(user: schemas.UserCreate, db: Session = Depends(get_db)):
 
 @app.post("/entries", response_model=schemas.EntryOut)
 def create_entry(entry: schemas.EntryCreate, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
-    # Записываем ID текущего пользователя, а не хардкод 1
     e = models.Entry(user_id=current_user.id, **entry.model_dump())
     db.add(e); db.commit(); db.refresh(e)
     return e
@@ -86,9 +80,29 @@ def create_entry(entry: schemas.EntryCreate, db: Session = Depends(get_db), curr
 def list_entries(db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
     return db.query(models.Entry).filter(models.Entry.user_id == current_user.id).order_by(models.Entry.created_at.desc()).all()
 
+# --- НОВОЕ: обновление записи ---
+@app.put("/entries/{entry_id}", response_model=schemas.EntryOut)
+def update_entry(entry_id: int, entry: schemas.EntryCreate, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    e = db.query(models.Entry).filter(models.Entry.id == entry_id, models.Entry.user_id == current_user.id).first()
+    if not e:
+        raise HTTPException(404, "Запись не найдена")
+    for key, value in entry.model_dump().items():
+        setattr(e, key, value)
+    db.commit(); db.refresh(e)
+    return e
+
+# --- НОВОЕ: удаление записи ---
+@app.delete("/entries/{entry_id}")
+def delete_entry(entry_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    e = db.query(models.Entry).filter(models.Entry.id == entry_id, models.Entry.user_id == current_user.id).first()
+    if not e:
+        raise HTTPException(404, "Запись не найдена")
+    db.delete(e); db.commit()
+    return {"detail": "Запись удалена"}
+
 @app.get("/ai/summary")
-def ai_summary(db: Session = Depends(get_db)):
-    entries = db.query(models.Entry).order_by(models.Entry.created_at.desc()).limit(30).all()
+def ai_summary(db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    entries = db.query(models.Entry).filter(models.Entry.user_id == current_user.id).order_by(models.Entry.created_at.desc()).limit(30).all()
     if not entries:
         raise HTTPException(400, "Нет данных")
     text = "\n".join(

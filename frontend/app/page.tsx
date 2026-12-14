@@ -38,6 +38,7 @@ export default function Home() {
   const [calendarMonth, setCalendarMonth] = useState<number>(0);
   const [calendarYear, setCalendarYear] = useState<number>(2000);
   const [dark, setDark] = useState(false);
+  const [editingId, setEditingId] = useState<number | null>(null);
 
   const [form, setForm] = useState({
     mood: 5, energy: 5, sleep_hours: 7, symptoms: "",
@@ -91,6 +92,14 @@ export default function Home() {
     }
   };
 
+  const resetForm = () => {
+    setForm({
+      mood: 5, energy: 5, sleep_hours: 7, symptoms: "",
+      pulse: "", pressure: "", temperature: "", meds: "", notes: "",
+    });
+    setEditingId(null);
+  };
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
@@ -104,17 +113,47 @@ export default function Home() {
         meds: form.meds || null,
         notes: form.notes || null,
       };
-      await axios.post(`${API}/entries`, payload);
-      setForm({
-        mood: 5, energy: 5, sleep_hours: 7, symptoms: "",
-        pulse: "", pressure: "", temperature: "", meds: "", notes: "",
-      });
-      setMessage("✅ Запись сохранена");
+      if (editingId !== null) {
+        await axios.put(`${API}/entries/${editingId}`, payload);
+        setMessage("✅ Запись обновлена");
+      } else {
+        await axios.post(`${API}/entries`, payload);
+        setMessage("✅ Запись сохранена");
+      }
+      resetForm();
       await loadEntries();
     } catch {
       setMessage("❌ Ошибка при сохранении");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const startEdit = (e: Entry) => {
+    setEditingId(e.id);
+    setForm({
+      mood: e.mood,
+      energy: e.energy,
+      sleep_hours: e.sleep_hours,
+      symptoms: e.symptoms || "",
+      pulse: e.pulse != null ? String(e.pulse) : "",
+      pressure: e.pressure || "",
+      temperature: e.temperature != null ? String(e.temperature) : "",
+      meds: e.meds || "",
+      notes: e.notes || "",
+    });
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const deleteEntry = async (id: number) => {
+    if (!confirm("Удалить запись? Это действие нельзя отменить.")) return;
+    try {
+      await axios.delete(`${API}/entries/${id}`);
+      if (editingId === id) resetForm();
+      setMessage("🗑️ Запись удалена");
+      await loadEntries();
+    } catch {
+      setMessage("❌ Не удалось удалить запись");
     }
   };
 
@@ -152,7 +191,26 @@ export default function Home() {
     Настроение: e.mood,
     Энергия: e.energy,
     Сон: e.sleep_hours,
+    Пульс: e.pulse ?? null,
   }));
+
+  const avg = (arr: number[]) =>
+    arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0;
+
+  const computeAverages = (list: Entry[]) => {
+    if (list.length === 0) return null;
+    const moods = list.map((e) => e.mood);
+    const energies = list.map((e) => e.energy);
+    const sleeps = list.map((e) => e.sleep_hours);
+    const pulses = list.map((e) => e.pulse).filter((v): v is number => v != null);
+    return {
+      count: list.length,
+      mood: avg(moods),
+      energy: avg(energies),
+      sleep: avg(sleeps),
+      pulse: pulses.length ? avg(pulses) : null,
+    };
+  };
 
   const calculateAverages = (days: number | null, now: Date) => {
     let filtered = entries;
@@ -161,17 +219,33 @@ export default function Home() {
       cutoff.setDate(cutoff.getDate() - days);
       filtered = entries.filter((e) => new Date(e.created_at) >= cutoff);
     }
-    if (filtered.length === 0) return null;
-    const avg = (arr: number[]) => arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0;
-    const moods = filtered.map((e) => e.mood);
-    const energies = filtered.map((e) => e.energy);
-    const sleeps = filtered.map((e) => e.sleep_hours);
-    const pulses = filtered.map((e) => e.pulse).filter((v): v is number => v != null);
-    return {
-      count: filtered.length,
-      mood: avg(moods), energy: avg(energies), sleep: avg(sleeps),
-      pulse: pulses.length ? avg(pulses) : null,
-    };
+    return computeAverages(filtered);
+  };
+
+  const calculatePreviousAverages = (days: number | null, now: Date) => {
+    if (days === null) return null;
+    const endPrev = new Date(now);
+    endPrev.setDate(endPrev.getDate() - days);
+    const startPrev = new Date(now);
+    startPrev.setDate(startPrev.getDate() - 2 * days);
+    const filtered = entries.filter((e) => {
+      const d = new Date(e.created_at);
+      return d >= startPrev && d < endPrev;
+    });
+    return computeAverages(filtered);
+  };
+
+  const formatDelta = (curr: number | null, prev: number | null, unit: string) => {
+    if (curr === null || prev === null || prev === 0) return null;
+    const diff = curr - prev;
+    const pct = (diff / prev) * 100;
+    const arrow = diff > 0 ? "↑" : diff < 0 ? "↓" : "→";
+    const color = diff > 0 ? "text-green-600 dark:text-green-400" : diff < 0 ? "text-red-600 dark:text-red-400" : "text-gray-500";
+    return (
+      <span className={`text-xs ${color}`}>
+        {arrow} {Math.abs(pct).toFixed(0)}% ({diff > 0 ? "+" : ""}{diff.toFixed(1)}{unit})
+      </span>
+    );
   };
 
   const generateCalendar = (year: number, month: number) => {
@@ -197,6 +271,7 @@ export default function Home() {
   const calendarDays = today ? generateCalendar(calendarYear, calendarMonth) : [];
   const currentMonth = today ? `${monthNames[calendarMonth]} ${calendarYear}` : "";
   const averages = today ? calculateAverages(period, today) : null;
+  const prevAverages = today ? calculatePreviousAverages(period, today) : null;
 
   const goPrevMonth = () => {
     setSelectedDay(null);
@@ -238,30 +313,42 @@ export default function Home() {
   const PIE_COLORS = ["#3b82f6", "#22c55e", "#f59e0b", "#ef4444", "#a855f7"];
 
   return (
-    <main className="max-w-3xl mx-auto p-6 space-y-6 dark:text-gray-100">
-      <header className="flex justify-between items-center">
+    <main className="max-w-3xl mx-auto p-4 sm:p-6 space-y-6 dark:text-gray-100">
+      <header className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3">
         <div>
-          <h1 className="text-3xl font-bold">Дневник самочувствия</h1>
-          <p className="text-gray-600 dark:text-gray-400 mt-1">Отмечайте состояние — и следите за динамикой.</p>
+          <h1 className="text-2xl sm:text-3xl font-bold">Дневник самочувствия</h1>
+          <p className="text-gray-600 dark:text-gray-400 mt-1 text-sm sm:text-base">
+            Отмечайте состояние — и следите за динамикой.
+          </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button onClick={toggleTheme}
-            className="text-sm border border-gray-300 dark:border-gray-600 px-3 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700">
+            className="text-sm border border-gray-300 dark:border-gray-600 px-3 py-2 rounded hover:bg-gray-100 dark:hover:bg-gray-700">
             {dark ? "☀️" : "🌙"}
           </button>
           <button onClick={downloadPdf}
-            className="text-sm bg-green-600 hover:bg-green-700 text-white px-3 py-1 rounded">
-            📄 Скачать отчёт
+            className="text-sm bg-green-600 hover:bg-green-700 text-white px-3 py-2 rounded">
+            📄 Отчёт
           </button>
           <button onClick={() => { localStorage.removeItem("token"); router.push("/login"); }}
-            className="text-sm text-red-500 hover:underline border border-red-500 px-3 py-1 rounded">
+            className="text-sm text-red-500 hover:underline border border-red-500 px-3 py-2 rounded">
             Выйти
           </button>
         </div>
       </header>
 
-      <form onSubmit={submit} className="bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-lg p-5 space-y-4 shadow-sm">
-        <h2 className="text-xl font-semibold">Новая запись</h2>
+      <form onSubmit={submit} className="bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-lg p-4 sm:p-5 space-y-4 shadow-sm">
+        <div className="flex justify-between items-center">
+          <h2 className="text-lg sm:text-xl font-semibold">
+            {editingId !== null ? `Редактирование записи #${editingId}` : "Новая запись"}
+          </h2>
+          {editingId !== null && (
+            <button type="button" onClick={resetForm}
+              className="text-sm text-gray-500 hover:underline">
+              Отменить
+            </button>
+          )}
+        </div>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <label className="block">
             <span className="text-sm text-gray-700 dark:text-gray-300">Настроение (1–10)</span>
@@ -330,19 +417,19 @@ export default function Home() {
             className="w-full border dark:border-gray-600 rounded p-2 bg-white dark:bg-gray-700" />
         </label>
         <button disabled={loading}
-          className="bg-blue-600 hover:bg-blue-700 disabled:bg-gray-400 text-white px-6 py-2 rounded">
-          {loading ? "Сохранение…" : "Сохранить запись"}
+          className="w-full sm:w-auto bg-blue-600 hover:bg-blue-700 disabled:bg-gray-400 text-white px-6 py-2 rounded">
+          {loading ? "Сохранение…" : editingId !== null ? "Обновить запись" : "Сохранить запись"}
         </button>
         {message && <p className="text-sm">{message}</p>}
       </form>
 
-      <section className="bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-lg p-5 shadow-sm">
-        <div className="flex justify-between items-center mb-3">
-          <h2 className="text-xl font-semibold">Средние показатели</h2>
+      <section className="bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-lg p-4 sm:p-5 shadow-sm">
+        <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2 mb-3">
+          <h2 className="text-lg sm:text-xl font-semibold">Средние показатели</h2>
           <div className="flex gap-1 text-sm">
             {[{ label: "7 дней", val: 7 }, { label: "30 дней", val: 30 }, { label: "Всё время", val: null }].map((p) => (
               <button key={p.label} onClick={() => setPeriod(p.val)}
-                className={`px-3 py-1 rounded border ${
+                className={`px-2 sm:px-3 py-1 rounded border ${
                   period === p.val
                     ? "bg-blue-600 text-white border-blue-600"
                     : "bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200 border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600"
@@ -356,38 +443,45 @@ export default function Home() {
           <p className="text-gray-500 dark:text-gray-400">За этот период записей нет.</p>
         ) : (
           <>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
               <div className="bg-blue-50 dark:bg-blue-900/30 rounded p-3">
                 <div className="text-xs text-gray-600 dark:text-gray-300">Настроение</div>
-                <div className="text-2xl font-bold text-blue-700 dark:text-blue-300">{averages.mood.toFixed(1)}</div>
+                <div className="text-xl sm:text-2xl font-bold text-blue-700 dark:text-blue-300">{averages.mood.toFixed(1)}</div>
+                {prevAverages && formatDelta(averages.mood, prevAverages.mood, " п.")}
                 <div className="text-xs text-gray-500 dark:text-gray-400">из 10</div>
               </div>
               <div className="bg-green-50 dark:bg-green-900/30 rounded p-3">
                 <div className="text-xs text-gray-600 dark:text-gray-300">Энергия</div>
-                <div className="text-2xl font-bold text-green-700 dark:text-green-300">{averages.energy.toFixed(1)}</div>
+                <div className="text-xl sm:text-2xl font-bold text-green-700 dark:text-green-300">{averages.energy.toFixed(1)}</div>
+                {prevAverages && formatDelta(averages.energy, prevAverages.energy, " п.")}
                 <div className="text-xs text-gray-500 dark:text-gray-400">из 10</div>
               </div>
               <div className="bg-purple-50 dark:bg-purple-900/30 rounded p-3">
                 <div className="text-xs text-gray-600 dark:text-gray-300">Сон</div>
-                <div className="text-2xl font-bold text-purple-700 dark:text-purple-300">{averages.sleep.toFixed(1)}</div>
+                <div className="text-xl sm:text-2xl font-bold text-purple-700 dark:text-purple-300">{averages.sleep.toFixed(1)}</div>
+                {prevAverages && formatDelta(averages.sleep, prevAverages.sleep, " ч")}
                 <div className="text-xs text-gray-500 dark:text-gray-400">часов</div>
               </div>
               <div className="bg-red-50 dark:bg-red-900/30 rounded p-3">
                 <div className="text-xs text-gray-600 dark:text-gray-300">Пульс</div>
-                <div className="text-2xl font-bold text-red-700 dark:text-red-300">
+                <div className="text-xl sm:text-2xl font-bold text-red-700 dark:text-red-300">
                   {averages.pulse !== null ? averages.pulse.toFixed(0) : "—"}
                 </div>
+                {prevAverages && formatDelta(averages.pulse, prevAverages.pulse, " уд")}
                 <div className="text-xs text-gray-500 dark:text-gray-400">уд/мин</div>
               </div>
             </div>
-            <p className="text-xs text-gray-500 dark:text-gray-400 mt-3">Учтено записей: {averages.count}</p>
+            <p className="text-xs text-gray-500 dark:text-gray-400 mt-3">
+              Учтено записей: {averages.count}
+              {prevAverages && ` · в предыдущем периоде: ${prevAverages.count}`}
+            </p>
           </>
         )}
       </section>
 
       {symptomStats.length > 0 && (
-        <section className="bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-lg p-5 shadow-sm">
-          <h2 className="text-xl font-semibold mb-3">Частые симптомы</h2>
+        <section className="bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-lg p-4 sm:p-5 shadow-sm">
+          <h2 className="text-lg sm:text-xl font-semibold mb-3">Частые симптомы</h2>
           <div className="flex flex-col md:flex-row items-center gap-4">
             <ResponsiveContainer width="100%" height={220}>
               <PieChart>
@@ -415,35 +509,37 @@ export default function Home() {
         </section>
       )}
 
-      <section className="bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-lg p-5 shadow-sm">
-        <h2 className="text-xl font-semibold mb-3">Динамика</h2>
+      <section className="bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-lg p-4 sm:p-5 shadow-sm">
+        <h2 className="text-lg sm:text-xl font-semibold mb-3">Динамика</h2>
         {chartData.length === 0 ? (
           <p className="text-gray-500 dark:text-gray-400">Пока нет записей — добавьте первую выше.</p>
         ) : (
-          <ResponsiveContainer width="100%" height={280}>
+          <ResponsiveContainer width="100%" height={300}>
             <LineChart data={chartData}>
               <CartesianGrid strokeDasharray="3 3" stroke={dark ? "#374151" : "#e5e7eb"} />
               <XAxis dataKey="date" stroke={dark ? "#9ca3af" : "#6b7280"} />
-              <YAxis domain={[0, 10]} stroke={dark ? "#9ca3af" : "#6b7280"} />
+              <YAxis yAxisId="left" domain={[0, 10]} stroke={dark ? "#9ca3af" : "#6b7280"} />
+              <YAxis yAxisId="right" orientation="right" stroke={dark ? "#9ca3af" : "#6b7280"} />
               <Tooltip contentStyle={{ background: dark ? "#1f2937" : "#fff", border: "1px solid #4b5563" }} />
               <Legend />
-              <Line type="monotone" dataKey="Настроение" stroke="#3b82f6" strokeWidth={2} />
-              <Line type="monotone" dataKey="Энергия" stroke="#22c55e" strokeWidth={2} />
-              <Line type="monotone" dataKey="Сон" stroke="#a855f7" strokeWidth={2} />
+              <Line yAxisId="left" type="monotone" dataKey="Настроение" stroke="#3b82f6" strokeWidth={2} />
+              <Line yAxisId="left" type="monotone" dataKey="Энергия" stroke="#22c55e" strokeWidth={2} />
+              <Line yAxisId="left" type="monotone" dataKey="Сон" stroke="#a855f7" strokeWidth={2} />
+              <Line yAxisId="right" type="monotone" dataKey="Пульс" stroke="#ef4444" strokeWidth={2} connectNulls />
             </LineChart>
           </ResponsiveContainer>
         )}
       </section>
 
       {today && (
-        <section className="bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-lg p-5 shadow-sm">
+        <section className="bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-lg p-4 sm:p-5 shadow-sm">
           <div className="flex justify-between items-center mb-3">
             <button onClick={goPrevMonth}
               className="px-2 py-1 rounded border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700 text-lg leading-none">
               ‹
             </button>
             <div className="flex items-center gap-2">
-              <h2 className="text-xl font-semibold">Календарь: {currentMonth}</h2>
+              <h2 className="text-base sm:text-xl font-semibold">Календарь: {currentMonth}</h2>
               <button onClick={goToday}
                 className="text-xs px-2 py-1 rounded border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700">
                 Сегодня
@@ -481,7 +577,7 @@ export default function Home() {
               );
             })}
           </div>
-          <div className="flex gap-3 text-xs mt-3 text-gray-600 dark:text-gray-300">
+          <div className="flex flex-wrap gap-3 text-xs mt-3 text-gray-600 dark:text-gray-300">
             <span className="flex items-center gap-1"><span className="w-3 h-3 bg-green-400 rounded"></span> хорошо (7–10)</span>
             <span className="flex items-center gap-1"><span className="w-3 h-3 bg-yellow-300 rounded"></span> средне (4–6)</span>
             <span className="flex items-center gap-1"><span className="w-3 h-3 bg-red-400 rounded"></span> плохо (1–3)</span>
@@ -498,7 +594,7 @@ export default function Home() {
                 <ul className="space-y-2">
                   {entriesForDay(selectedDay).map((e) => (
                     <li key={e.id} className="bg-gray-50 dark:bg-gray-700 rounded p-3 text-sm">
-                      <div className="flex justify-between">
+                      <div className="flex flex-col sm:flex-row sm:justify-between">
                         <span className="font-medium">
                           {new Date(e.created_at).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}
                         </span>
@@ -514,6 +610,16 @@ export default function Home() {
                         {e.meds && <span className="mr-2">Лекарства: {e.meds}</span>}
                       </div>
                       {e.notes && <div className="text-gray-500 dark:text-gray-400 italic mt-1">{e.notes}</div>}
+                      <div className="flex gap-2 mt-2">
+                        <button onClick={() => startEdit(e)}
+                          className="text-xs px-2 py-1 rounded border border-blue-400 text-blue-600 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/30">
+                          ✏️ Изменить
+                        </button>
+                        <button onClick={() => deleteEntry(e.id)}
+                          className="text-xs px-2 py-1 rounded border border-red-400 text-red-600 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-900/30">
+                          🗑️ Удалить
+                        </button>
+                      </div>
                     </li>
                   ))}
                 </ul>
@@ -523,28 +629,28 @@ export default function Home() {
         </section>
       )}
 
-      <section className="bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-lg p-5 shadow-sm space-y-3">
-        <h2 className="text-xl font-semibold">ИИ-анализ</h2>
+      <section className="bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-lg p-4 sm:p-5 shadow-sm space-y-3">
+        <h2 className="text-lg sm:text-xl font-semibold">ИИ-анализ</h2>
         <p className="text-gray-600 dark:text-gray-400 text-sm">
           Нажмите — ИИ посмотрит последние записи и найдёт паттерны. Это не медицинская рекомендация.
         </p>
         <button onClick={getSummary}
-          className="bg-purple-600 hover:bg-purple-700 text-white px-6 py-2 rounded">
+          className="w-full sm:w-auto bg-purple-600 hover:bg-purple-700 text-white px-6 py-2 rounded">
           🤖 Получить анализ
         </button>
         {summaryError && <p className="text-red-600 text-sm">{summaryError}</p>}
         {summary && <div className="whitespace-pre-wrap bg-purple-50 dark:bg-purple-900/30 p-4 rounded text-sm">{summary}</div>}
       </section>
 
-      <section className="bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-lg p-5 shadow-sm">
-        <h2 className="text-xl font-semibold mb-3">Последние записи</h2>
+       <section className="bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-lg p-4 sm:p-5 shadow-sm">
+        <h2 className="text-lg sm:text-xl font-semibold mb-3">Последние записи</h2>
         {entries.length === 0 ? (
           <p className="text-gray-500 dark:text-gray-400">Записей пока нет.</p>
         ) : (
           <ul className="space-y-2">
             {entries.map((e) => (
               <li key={e.id} className="border-b dark:border-gray-700 pb-2 text-sm">
-                <div className="flex justify-between">
+                <div className="flex flex-col sm:flex-row sm:justify-between">
                   <span className="font-medium">{new Date(e.created_at).toLocaleString("ru-RU")}</span>
                   <span className="text-gray-500 dark:text-gray-400">
                     настроение {e.mood}/10 · энергия {e.energy}/10 · сон {e.sleep_hours}ч
@@ -558,6 +664,16 @@ export default function Home() {
                   {e.meds && <span className="mr-2">Лекарства: {e.meds}</span>}
                 </div>
                 {e.notes && <div className="text-gray-500 dark:text-gray-400 italic">{e.notes}</div>}
+                <div className="flex gap-2 mt-2">
+                  <button onClick={() => startEdit(e)}
+                    className="text-xs px-2 py-1 rounded border border-blue-400 text-blue-600 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/30">
+                    ✏️ Изменить
+                  </button>
+                  <button onClick={() => deleteEntry(e.id)}
+                    className="text-xs px-2 py-1 rounded border border-red-400 text-red-600 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-900/30">
+                    🗑️ Удалить
+                  </button>
+                </div>
               </li>
             ))}
           </ul>
