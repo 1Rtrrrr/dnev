@@ -17,6 +17,8 @@
 **Бэк:** FastAPI, SQLAlchemy, SQLite, JWT, ReportLab
 
 ## Запуск
+https://dnev-alpha.vercel.app/
+ИЛИ
 1. `cd backend` → `python3 -m venv venv` → `source venv/bin/activate`
 2. `pip install -r requirements.txt`
 3. Создай `backend/.env`: `SECRET_KEY=любая_длинная_строка`
